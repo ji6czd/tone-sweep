@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import './App.css'
+import { getISO226SPL } from './iso226'
 
 type Channel = 'left' | 'right' | 'both'
 
@@ -8,9 +9,10 @@ function App() {
   const [isSweeping, setIsSweeping] = useState(false)
   const [isSweepPaused, setIsSweepPaused] = useState(false)
   const [currentSweepFreq, setCurrentSweepFreq] = useState<number | null>(null)
-  const [sweepElapsedTime, setSweepElapsedTime] = useState(0) // 一時停止時の経過時間
-  const [volumeLevel, setVolumeLevel] = useState<number>(0) // dB単位
+  const [sweepElapsedTime, setSweepElapsedTime] = useState(0)
+  const [volumeLevel, setVolumeLevel] = useState<number>(0)
   const [channel, setChannel] = useState<Channel>('both')
+  const [useLoudness, setUseLoudness] = useState(false)
   const audioContextRef = useRef<AudioContext | null>(null)
   const oscillatorRef = useRef<OscillatorNode | null>(null)
   const gainNodeRef = useRef<GainNode | null>(null)
@@ -21,9 +23,14 @@ function App() {
   const frequencies = [125, 250, 500, 1000, 2000, 4000, 6000, 8000, 10000, 12000, 14000]
   const volumeLevels = [0, -6, -12, -18, -24, -30, -36, -42, -48, -54, -60] // dB
 
-  // dBからゲイン値への変換
-  const dbToGain = (db: number): number => {
-    return Math.pow(10, db / 20)
+  // dBからゲイン値への変換（ラウドネス補正を含む）
+  const dbToGain = (db: number, freq?: number): number => {
+    let adjustedDb = db
+    if (useLoudness && freq) {
+      const loudnessCorrection = getISO226SPL(freq, 0)
+      adjustedDb = db - loudnessCorrection
+    }
+    return Math.pow(10, adjustedDb / 20)
   }
 
   // チャンネルからパン値への変換
@@ -53,7 +60,7 @@ function App() {
 
     // ゲインノード（音量調整）を作成
     const gainNode = audioContext.createGain()
-    gainNode.gain.value = dbToGain(volumeLevel) // ゲイン値を設定
+    gainNode.gain.value = dbToGain(volumeLevel, frequency)
 
     // ステレオパンナーノード（左右振り分け）を作成
     const panner = audioContext.createStereoPanner()
@@ -93,8 +100,8 @@ function App() {
   const changeVolume = (db: number) => {
     setVolumeLevel(db)
     // 再生中の場合は音量を即座に変更
-    if (gainNodeRef.current) {
-      gainNodeRef.current.gain.value = dbToGain(db)
+    if (gainNodeRef.current && isPlaying) {
+      gainNodeRef.current.gain.value = dbToGain(db, isPlaying)
     }
   }
 
@@ -195,7 +202,7 @@ function App() {
     if (oscillatorRef.current) {
       try {
         oscillatorRef.current.stop()
-      } catch (e) {
+      } catch {
         // エラーを無視
       }
       oscillatorRef.current.disconnect()
@@ -225,7 +232,7 @@ function App() {
     if (oscillatorRef.current) {
       try {
         oscillatorRef.current.stop()
-      } catch (e) {
+      } catch {
         // 既に停止している場合のエラーを無視
       }
       oscillatorRef.current.disconnect()
@@ -252,6 +259,15 @@ function App() {
       stopTone()
     }
   }, [])
+
+  const toggleLoudness = () => {
+    const newUseLoudness = !useLoudness
+    setUseLoudness(newUseLoudness)
+    // 再生中の場合は音量を即座に更新
+    if (gainNodeRef.current && isPlaying) {
+      gainNodeRef.current.gain.value = dbToGain(volumeLevel, isPlaying)
+    }
+  }
 
   return (
     <div className="app">
@@ -335,6 +351,19 @@ function App() {
         </div>
         <div className="volume-status">
           現在の音量: {volumeLevel} dB
+          {useLoudness && isPlaying && (
+            <span> (補正: {getISO226SPL(isPlaying, 0).toFixed(1)} dB)</span>
+          )}
+        </div>
+        <div className="loudness-control">
+          <button
+            onClick={toggleLoudness}
+            className={useLoudness ? 'active' : ''}
+            role="checkbox"
+            aria-checked={useLoudness}
+          >
+            ラウドネス適用 (ISO 226:2003)
+          </button>
         </div>
       </div>
 
